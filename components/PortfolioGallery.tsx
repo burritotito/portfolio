@@ -3,7 +3,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type Variants } from 'motion/react';
 import type { Project } from '@/data/projects';
-import Ruler from '@/components/Ruler';
 
 export type ProjectWithGallery = Project & { gallery: string[]; posters: Record<string, string> };
 
@@ -15,6 +14,22 @@ function slugFromPath(path: string) {
 function isVideo(src: string) {
   return /\.mp4$/i.test(src);
 }
+
+function hasNativeControls(project: ProjectWithGallery, src: string) {
+  return project.videoControls?.includes(src) ?? false;
+}
+
+// Fixed order/labels for the desktop discipline filter list — independent
+// of the mobile menu, which keeps deriving its list from the data
+// (Array.from(new Set(...))) untouched, per the "mobile unchanged" ask.
+const DESKTOP_DISCIPLINE_FILTERS = [
+  'All',
+  'Art Direction',
+  'Graphic Design',
+  'Photography',
+  'Set Design',
+  'Production',
+];
 
 function hasExtendedInfo(project: ProjectWithGallery) {
   return Boolean(project.longDescription?.length) || Boolean(project.credits?.length);
@@ -39,14 +54,18 @@ function MobileHeroStage({
   alt,
   poster,
   active,
+  controls = false,
+  reducedMotion = false,
 }: {
   src: string;
   alt: string;
   poster?: string;
   active: boolean;
+  controls?: boolean;
+  reducedMotion?: boolean;
 }) {
   const stageClassName =
-    'absolute top-1/2 left-1/2 max-w-full max-h-full w-auto h-auto -translate-x-1/2 -translate-y-1/2 rounded-[2px]';
+    'absolute top-1/2 left-1/2 max-w-full max-h-full w-auto h-auto -translate-x-1/2 -translate-y-1/2 rounded-[2px] object-contain';
 
   // While inactive (this stage sits behind the extended-info crossfade,
   // invisible via the wrapper's own opacity), render plainly with no
@@ -75,7 +94,7 @@ function MobileHeroStage({
           key={src}
           src={src}
           poster={poster}
-          controls
+          controls={controls}
           autoPlay
           muted
           loop
@@ -84,7 +103,7 @@ function MobileHeroStage({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: reducedMotion ? 0 : 0.25 }}
           className={stageClassName}
         />
       ) : (
@@ -95,7 +114,7 @@ function MobileHeroStage({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: reducedMotion ? 0 : 0.25 }}
           className={stageClassName}
         />
       )}
@@ -106,14 +125,6 @@ function MobileHeroStage({
 const fadeIn: Variants = {
   hidden: { opacity: 0 },
   show: { opacity: 1, transition: { duration: 0.6 } },
-};
-
-// A quicker, more restrained fade for small in-place UI (the discipline
-// filter panel). fadeIn's 0.6s suits full overlay transitions but reads as
-// sluggish for something menu-like.
-const menuReveal: Variants = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { duration: 0.15 } },
 };
 
 // Children always animate in array order 0..N (Motion's default stagger
@@ -137,6 +148,24 @@ const galleryItem: Variants = {
   show: { opacity: 1, transition: { duration: 0.5 } },
 };
 
+// Mobile-carousel-only variant of galleryItem (desktop's gallery strip
+// keeps using the plain one above, untouched) — a dynamic/function variant
+// so the "show" target opacity can depend on whether this thumbnail is the
+// currently-active one, driven entirely through the `custom` prop rather
+// than a Tailwind class: Motion applies opacity 1 via an inline style once
+// the entrance stagger finishes, which sits at a higher specificity than
+// any CSS class and would permanently mask a class-based active/inactive
+// distinction. Re-evaluates (and animates to the new target) whenever
+// `custom` changes after mount, which is exactly what driving the active
+// thumbnail from mobileHeroIndex needs.
+const mobileGalleryItem: Variants = {
+  hidden: { opacity: 0 },
+  show: ({ isActive, reducedMotion }: { isActive: boolean; reducedMotion: boolean }) => ({
+    opacity: isActive ? 1 : 0.5,
+    transition: { duration: reducedMotion ? 0 : 0.3 },
+  }),
+};
+
 // Flat cap (not viewport-derived) for the scrollable extended-info
 // sub-region in the desktop description box — generous enough that a
 // single paragraph or a short credit list never needs to scroll, small
@@ -150,6 +179,23 @@ const EXTENDED_PANEL_MAX_HEIGHT = 260;
 // (duration-[220ms]) and the JS fallback timers below can never drift out
 // of sync with each other.
 const MOBILE_TRANSITION_MS = 220;
+
+// Fixed width of the desktop description/info column. Must stay CONSTANT
+// rather than shrinking to dodge the focused hero — per the "reduce the
+// hero's dimensions, not the text column's" requirement, it's the media
+// column that gives way. Also used directly as the description box's own
+// maxWidth (a single source of truth) rather than a duplicated magic
+// number, so the two can never drift out of sync.
+const DESCRIPTION_COLUMN_WIDTH = 280;
+// Minimum guaranteed clearance between the description column's own right
+// edge and wherever the media column (supporting-image strip + focused
+// hero) is allowed to begin.
+const DESCRIPTION_MEDIA_GAP = 24;
+// Existing gap kept between the cover itself and the gallery/hero column.
+const COVER_MEDIA_GAP = 8;
+// Never let the focused hero (or the description box) shrink below this
+// on either axis, even on a very constrained viewport.
+const MIN_HERO_DIMENSION = 120;
 
 const experience = [
   {
@@ -339,6 +385,116 @@ function useImageReady(src: string | null) {
   return ready;
 }
 
+// Detects a left/right swipe confined to whichever element `ref` points at
+// — the mobile main-media stage, and nothing else (the thumbnail carousel
+// and extended-info panel are separate elements this is never attached
+// to, so a gesture starting on either of those can never be misread as
+// gallery navigation). Uses native addEventListener rather than React's
+// onTouchMove prop: React's synthetic touch listeners are registered
+// passive by default, so a preventDefault() inside one is silently
+// ignored — a non-passive listener is the only way to actually suppress
+// scroll/rubber-banding once a horizontal swipe is confirmed.
+//
+// Mirrors how a native photo viewer disambiguates the gesture: track the
+// touch, but don't commit to "this is a swipe" until movement on one axis
+// clearly outpaces the other (AXIS_LOCK_PX) — an ordinary vertical scroll
+// is left completely alone, never even calling preventDefault. Touches
+// starting within EDGE_GUARD_PX of the screen edge are ignored outright,
+// so Safari's own edge-swipe-to-go-back gesture is never contested.
+function useSwipeNavigation(
+  ref: React.RefObject<HTMLElement | null>,
+  onSwipe: (direction: 'left' | 'right') => void,
+  active: boolean
+) {
+  // Mirrors the latest onSwipe on every render without making the effect
+  // below re-subscribe its listeners every time (it only needs to do that
+  // when `active` — the stage's own mount lifetime — changes). Written from
+  // its own effect, not directly in the render body — refs are only safe
+  // to mutate outside render (event handlers/effects).
+  const onSwipeRef = useRef(onSwipe);
+  useEffect(() => {
+    onSwipeRef.current = onSwipe;
+  }, [onSwipe]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!active || !el) return;
+
+    const EDGE_GUARD_PX = 24;
+    const AXIS_LOCK_PX = 10;
+    const DISTANCE_THRESHOLD_PX = 50;
+    const VELOCITY_THRESHOLD = 0.3; // px/ms
+
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let orientation: 'horizontal' | 'vertical' | null = null;
+    let ignore = false;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        ignore = true;
+        return;
+      }
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      startTime = e.timeStamp;
+      orientation = null;
+      ignore = startX < EDGE_GUARD_PX || startX > window.innerWidth - EDGE_GUARD_PX;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (ignore || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (orientation === null) {
+        if (Math.abs(dx) < AXIS_LOCK_PX && Math.abs(dy) < AXIS_LOCK_PX) return;
+        orientation = Math.abs(dx) > Math.abs(dy) ? 'horizontal' : 'vertical';
+        if (orientation === 'vertical') {
+          ignore = true;
+          return;
+        }
+      }
+      // Only reached once orientation is confirmed horizontal — suppresses
+      // scroll/rubber-banding for the rest of this gesture without ever
+      // having blocked an ambiguous or vertical one.
+      e.preventDefault();
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const wasHorizontal = !ignore && orientation === 'horizontal';
+      ignore = false;
+      orientation = null;
+      if (!wasHorizontal) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - startX;
+      const dt = Math.max(1, e.timeStamp - startTime);
+      const velocity = Math.abs(dx) / dt;
+      if (Math.abs(dx) < DISTANCE_THRESHOLD_PX && velocity < VELOCITY_THRESHOLD) return;
+      onSwipeRef.current(dx < 0 ? 'left' : 'right');
+    };
+
+    const onTouchCancel = () => {
+      ignore = false;
+      orientation = null;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [ref, active]);
+}
+
 type MobileView = 'overview' | 'project';
 
 // Drives the mobile-only project<->overview transition as a real sequential
@@ -499,13 +655,14 @@ export default function PortfolioGallery({
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterRef = useRef<HTMLDivElement>(null);
   // Local to whichever project is currently selected, not persisted
   // per-project — reset any time the selection changes (openProject,
   // popstate) or the selected media changes (focusMedia), per "returning to
   // a project does not need to remember it was previously open."
   const [extendedOpen, setExtendedOpen] = useState(false);
+  // Used to zero out the mobile hero crossfade duration and the
+  // active-thumbnail scroll-into-view animation on swipe navigation, and to
+  // pass an already-instant transition to MobileHeroStage.
   const shouldReduceMotion = useReducedMotion();
   // Captured at the moment a project opens, restored once the mobile
   // overview is genuinely showing again — see the useLayoutEffect below.
@@ -527,6 +684,24 @@ export default function PortfolioGallery({
     hardSet: hardSetMobile,
     setStage: setMobileStage,
   } = useMobilePageTransition(initialSlug ? 'project' : 'overview');
+
+  // The overview grid <section> itself, kept regardless of mobileView (it
+  // never actually unmounts — only class-toggled hidden/grid — unlike
+  // setMobileStage's own conditional attachment above, which intentionally
+  // tracks only whichever panel is the "current stage" for the mobile
+  // transition machine). Used below to re-measure the selected tile's rect
+  // on resize; wrapped in useCallback keyed on the same deps as the
+  // conditional setMobileStage call so this ref's identity only changes
+  // when that attachment itself needs to move between elements, not on
+  // every unrelated re-render.
+  const gridSectionRef = useRef<HTMLElement | null>(null);
+  const setGridSectionRef = useCallback(
+    (el: HTMLElement | null) => {
+      gridSectionRef.current = el;
+      if (mobileView === 'overview') setMobileStage(el);
+    },
+    [mobileView, setMobileStage]
+  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -569,6 +744,68 @@ export default function PortfolioGallery({
     queueMicrotask(() => setAnchorRect(rect));
   }, [selectedSlug, anchorRect]);
 
+  // Keeps anchorRect correct while a project stays open across a viewport
+  // resize (e.g. dragging the Safari window edge) — the tile's own
+  // on-screen rect moves/resizes as the responsive grid frame
+  // (`min(68vw,1280px)`) reflows, and everything anchored off anchorRect
+  // (description, supporting-media strip, focused/big image below) would
+  // otherwise stay stuck using whatever rect was true at click time. This
+  // re-measures the SAME already-selected tile (never a different one —
+  // keyed only on selectedSlug, nothing about a click) and, by pushing a
+  // fresh anchorRect through a real re-render, also refreshes every other
+  // position/size in this component that reads window.innerWidth/
+  // innerHeight, since those are plain consts recomputed on every render
+  // rather than cached.
+  useEffect(() => {
+    if (!selectedSlug) return;
+
+    let rafId: number | null = null;
+    const measure = () => {
+      rafId = null;
+      const el = document.querySelector(
+        `[data-project-slug="${selectedSlug}"] img, [data-project-slug="${selectedSlug}"] video`
+      );
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      // Below the mobile breakpoint the grid (and its tiles) render
+      // display:none, so the tile measures as a zero-size rect — skip
+      // rather than clobber anchorRect with it. Everything that reads
+      // anchorRect stays `hidden lg:*`/`hidden xl:*` at that width
+      // regardless, so nothing visible depends on the stale value until
+      // the width crosses back over lg and a real rect comes through.
+      if (rect.width === 0 && rect.height === 0) return;
+      setAnchorRect(rect);
+    };
+    // Coalesces however many resize/ResizeObserver notifications land in a
+    // single frame (dragging a window edge fires many) into one
+    // measurement right before that frame paints — the "debounce with
+    // requestAnimationFrame" / "measure before the corrected layout
+    // paints" asks — and drops any measurement still in flight the instant
+    // this effect's cleanup runs (selectedSlug changes or the project
+    // closes), so a stale frame can never apply geometry for a project
+    // that's no longer the one open.
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(measure);
+    };
+
+    schedule();
+    window.addEventListener('resize', schedule);
+    // Observes both the viewport (documentElement) and the actual grid
+    // frame whose own width is what determines the tile's position
+    // (`min(68vw, 1280px)`) — covers layout shifts that don't cleanly fire
+    // a window 'resize' event.
+    const ro = new ResizeObserver(schedule);
+    ro.observe(document.documentElement);
+    if (gridSectionRef.current) ro.observe(gridSectionRef.current);
+
+    return () => {
+      window.removeEventListener('resize', schedule);
+      ro.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [selectedSlug]);
+
   // On mobile the grid goes display:none while the project page is showing
   // (desktop's lg:grid override means it never does), which collapses the
   // document's scrollable height — if the page was scrolled down, the
@@ -602,7 +839,6 @@ export default function PortfolioGallery({
       setFocusedIndex(null);
       setInfoOpen(false);
       setMenuOpen(false);
-      setFilterOpen(false);
       setExtendedOpen(false);
       navigateMobile('project');
     },
@@ -636,7 +872,6 @@ export default function PortfolioGallery({
   const toggleInfo = useCallback(() => {
     setInfoOpen((open) => !open);
     setMenuOpen(false);
-    setFilterOpen(false);
     if (selectedSlug) {
       window.history.pushState(null, '', '/');
       setSelectedSlug(null);
@@ -662,30 +897,6 @@ export default function PortfolioGallery({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedSlug, infoOpen, closeProject]);
 
-  // Desktop discipline filter: closes on Escape or on any pointerdown
-  // outside its own trigger+panel. A document-level listener (rather than
-  // relying on the click bubbling up to <main>'s own close-on-click-outside
-  // handler) is used deliberately — the header wraps its contents in its
-  // own onClick stopPropagation, so a click on a header sibling (e.g. the
-  // "Information" button) would never reach <main>'s handler.
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
-        setFilterOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFilterOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [filterOpen]);
-
   useEffect(() => {
     if (!selectedSlug && !infoOpen) return;
     document.body.style.overflow = 'hidden';
@@ -700,15 +911,53 @@ export default function PortfolioGallery({
   const expandRight = anchorRect ? anchorRect.left < window.innerWidth / 2 : true;
   const mobileHeroIndex = focusedIndex ?? 0;
 
+  // The x-coordinate where the FOCUSED HERO (only — not the compact
+  // supporting-image strip, see the strip's own comment for why it stays
+  // cover-relative) is allowed to begin when the project expands to the
+  // right of its cover. Guarantees DESCRIPTION_MEDIA_GAP of clearance past
+  // the description's own FULL-width column (anchored at anchorRect.left,
+  // DESCRIPTION_COLUMN_WIDTH wide) — not just past the cover. A grid
+  // thumbnail can render far narrower than that column (a portrait photo
+  // clamped by height can end up well under 150px wide), so anchoring the
+  // hero off the cover alone would start it INSIDE the description's own
+  // box for most portrait covers — exactly the "hero covers the text" bug
+  // this exists to prevent. The hero shares this vertical band with the
+  // description (both sit below/above the cover), which is exactly why it
+  // — unlike the strip, which sits in the cover's own row — needs this
+  // guard at all. The mirrored (!expandRight) case needs no such guard:
+  // there the hero column sits entirely left of anchorRect.left, and the
+  // description column only ever grows rightward from anchorRect.left, so
+  // the two can never share an x-range regardless of anchorRect's width.
+  const heroColumnLeft = anchorRect
+    ? Math.max(
+        anchorRect.right + COVER_MEDIA_GAP,
+        anchorRect.left + DESCRIPTION_COLUMN_WIDTH + DESCRIPTION_MEDIA_GAP
+      )
+    : 0;
+
   const bigImageMaxHeight = anchorRect
     ? Math.min(
         480,
         Math.max(
-          120,
+          MIN_HERO_DIMENSION,
           expandDown
             ? window.innerHeight - anchorRect.bottom - 16 - 24
             : anchorRect.top - headerHeight - 16 - 24
         )
+      )
+    : 480;
+
+  // Companion to bigImageMaxHeight, applied directly to the img/video
+  // itself (not just its wrapper) — see the element's own comment for why
+  // that distinction matters. Anchored off heroColumnLeft rather than the
+  // cover directly, so a narrow cover can never let the hero's available
+  // width reach back into the description column; when space is tight the
+  // hero's box genuinely shrinks (Math.max floor at MIN_HERO_DIMENSION)
+  // instead of overflowing into text.
+  const bigImageMaxWidth = anchorRect
+    ? Math.max(
+        MIN_HERO_DIMENSION,
+        expandRight ? window.innerWidth - heroColumnLeft - 40 : anchorRect.left - 40
       )
     : 480;
 
@@ -810,6 +1059,89 @@ export default function PortfolioGallery({
     };
   }, [mediaVisible]);
 
+  // Guards the swipe-driven preload step against rapid repeated swipes:
+  // each call gets a fresh token, and if a NEWER swipe is dispatched (or
+  // the open project changes) before an in-flight one's decode()/
+  // fallback-timer resolves, the older one's result is simply dropped
+  // rather than landing on a stale index after a fresher one already
+  // superseded it.
+  const swipeTokenRef = useRef(0);
+  useEffect(() => {
+    swipeTokenRef.current++;
+  }, [selectedSlug]);
+
+  // Advances the mobile hero to `nextIndex` (never wrapping — out-of-range
+  // is a silent no-op, so a swipe past either end just does nothing). Holds
+  // the CURRENT media on screen while decoding the destination image (or,
+  // for a video, committing immediately — decode() isn't the bottleneck
+  // there, and the poster already covers the same "no blank frame" need
+  // the tap path already relies on) so MobileHeroStage's own crossfade
+  // never has to fade in a not-yet-painted frame. `commit` can end up
+  // called twice (both decode() settling and the fallback timer firing)
+  // — harmless, since a second identical setFocusedIndex is a no-op; the
+  // token check is what actually protects correctness, not call-once-ness.
+  // Deliberately a plain function (not useCallback) — `selectedProject` is
+  // a `.find()` result, and the React Compiler can't prove that reference
+  // stays stable, so wrapping this in manual memoization keyed on it just
+  // gets the memoization discarded; useSwipeNavigation's own onSwipeRef
+  // mirror already decouples its listeners from this identity changing
+  // every render, so there's nothing to gain from memoizing it anyway.
+  function swipeToIndex(nextIndex: number) {
+    if (!selectedProject || nextIndex < 0 || nextIndex >= allMedia.length) return;
+    const token = ++swipeTokenRef.current;
+    const nextSrc = allMedia[nextIndex];
+
+    const commit = () => {
+      // A later swipe (or a project change) already superseded this one,
+      // so applying this stale result now would flash the wrong media
+      // back into view.
+      if (swipeTokenRef.current !== token) return;
+      setFocusedIndex(nextIndex);
+      setExtendedOpen(false);
+    };
+
+    if (isVideo(nextSrc)) {
+      commit();
+      return;
+    }
+    const img = new Image();
+    img.src = nextSrc;
+    img.decode().then(commit, commit);
+    // Races the real decode so a slow/broken image can never leave a
+    // swipe feeling stuck.
+    setTimeout(commit, 400);
+  }
+
+  function handleSwipe(direction: 'left' | 'right') {
+    swipeToIndex(direction === 'left' ? mobileHeroIndex + 1 : mobileHeroIndex - 1);
+  }
+
+  // Only attached while the mobile project stage actually exists in the
+  // DOM (it never unmounts for the life of an open project, only the
+  // grid does that) — see useSwipeNavigation's own comment for why this
+  // listens on mediaLayerRef specifically rather than anything page-level.
+  // No separate `mediaVisible` gate is needed here: that div already
+  // carries pointer-events-none while the extended-info panel is showing
+  // (mediaVisible false), which keeps native touch hit-testing off it too.
+  useSwipeNavigation(mediaLayerRef, handleSwipe, mobileView === 'project' && Boolean(selectedProject));
+
+  // Keeps the active thumbnail scrolled into view as mobileHeroIndex
+  // changes for any reason (swipe, tap, or the reset-to-cover on
+  // open/close) — a swipe in particular can easily land on a thumbnail
+  // that's currently scrolled out of the strip.
+  useEffect(() => {
+    if (mobileView !== 'project') return;
+    const container = mobileCarouselRef.current;
+    const activeEl = container?.children[mobileHeroIndex];
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+        inline: 'center',
+      });
+    }
+  }, [mobileHeroIndex, mobileView, shouldReduceMotion, mobileCarouselRef]);
+
   // Scrolls the mobile extended-info text panel back to its top every time
   // it opens, so a previous scroll position (from this project or a
   // different one) never carries over into a freshly-opened panel.
@@ -829,10 +1161,6 @@ export default function PortfolioGallery({
       }}
     >
       <div ref={headerRef} className="sticky top-0 z-30 bg-transparent">
-        <div className="hidden lg:block">
-          <Ruler />
-        </div>
-
         <header
           onClick={(e) => e.stopPropagation()}
           className="flex flex-wrap items-baseline justify-between px-6 sm:px-8 py-6 text-sm"
@@ -845,55 +1173,23 @@ export default function PortfolioGallery({
             Ezra Maätoke
           </button>
 
-          <div className="hidden lg:flex lg:items-baseline lg:gap-6">
+          <div className="hidden xl:flex xl:items-baseline xl:gap-6">
             {!selectedProject && !infoOpen ? (
-              <div ref={filterRef} className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={filterOpen}
-                  aria-controls="discipline-options"
-                  onClick={() => setFilterOpen((open) => !open)}
-                  className="-m-2 flex items-center gap-1.5 p-2 opacity-50 transition-opacity hover:opacity-100"
-                >
-                  {active}
-                  <span aria-hidden="true" className="text-[10px]">
-                    {filterOpen ? '⌃' : '⌄'}
-                  </span>
-                </button>
-                <AnimatePresence>
-                  {filterOpen && (
-                    <motion.div
-                      id="discipline-options"
-                      role="listbox"
-                      variants={menuReveal}
-                      initial="hidden"
-                      animate="show"
-                      exit="hidden"
-                      transition={{ duration: shouldReduceMotion ? 0 : 0.15 }}
-                      className="absolute left-0 top-full mt-3 flex flex-col items-start gap-3 whitespace-nowrap"
-                    >
-                      {categories.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          role="option"
-                          aria-selected={active === cat}
-                          onClick={() => {
-                            setActive(cat);
-                            setFilterOpen(false);
-                          }}
-                          className={`-m-2 p-2 transition-opacity ${
-                            active === cat ? 'opacity-100 underline' : 'opacity-50 hover:opacity-100'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      ))}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+              <nav aria-label="Filter by discipline" className="flex items-baseline gap-6">
+                {DESKTOP_DISCIPLINE_FILTERS.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={active === cat}
+                    onClick={() => setActive(cat)}
+                    className={`-m-2 p-2 transition-opacity ${
+                      active === cat ? 'opacity-100 underline' : 'opacity-50 hover:opacity-100'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </nav>
             ) : (
               <button
                 onClick={selectedProject ? closeProject : () => setInfoOpen(false)}
@@ -910,7 +1206,7 @@ export default function PortfolioGallery({
             </button>
           </div>
 
-          <div className="lg:hidden">
+          <div className="xl:hidden">
             {selectedProject || infoOpen ? (
               <button
                 type="button"
@@ -943,7 +1239,7 @@ export default function PortfolioGallery({
               animate="show"
               exit="hidden"
               onClick={(e) => e.stopPropagation()}
-              className="lg:hidden px-6 pb-6 text-xs"
+              className="xl:hidden px-6 pb-6 text-xs"
             >
               <nav className="flex flex-wrap gap-x-4 gap-y-2">
                 {categories.map((cat) => (
@@ -977,7 +1273,7 @@ export default function PortfolioGallery({
           lg:grid + lg:opacity-100 unconditionally force desktop to its own
           always-visible behavior regardless of either. */}
       <section
-        ref={mobileView === 'overview' ? setMobileStage : undefined}
+        ref={setGridSectionRef}
         style={
           {
             '--rows': rows,
@@ -1062,7 +1358,20 @@ export default function PortfolioGallery({
             mobileOpaque ? 'opacity-100' : 'opacity-0'
           } ${mobileBusy ? 'pointer-events-none' : ''}`}
         >
-          <div className="shrink-0 px-6 pt-2" onClick={(e) => e.stopPropagation()}>
+          {/* landscape:max-h + overflow-y-auto: on a short (landscape
+              phone) viewport, a long title/description would otherwise
+              just push the media stage below it down to near-nothing
+              (flex-1 only gets whatever this shrink-0 sibling doesn't
+              claim) — this caps how much of that scarce height the text
+              can claim and lets IT scroll internally instead, so the
+              media stage's own min-h floor below stays honored. Portrait
+              is untouched (ample height there, this cap is never reached
+              in practice) and un-prefixed classes are unchanged either
+              way. */}
+          <div
+            className="shrink-0 pl-[max(env(safe-area-inset-left),1.5rem)] pr-[max(env(safe-area-inset-right),1.5rem)] pt-2 landscape:max-h-[26dvh] landscape:overflow-y-auto landscape:subtle-scrollbar"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h1 className="text-sm font-medium">{selectedProject.title}</h1>
             {(selectedProject.year || selectedProject.role) && (
               <p className="mt-1 text-[11px] text-neutral-400">
@@ -1078,14 +1387,25 @@ export default function PortfolioGallery({
                 onClick={() => setExtendedOpen(true)}
                 aria-expanded={false}
                 aria-label="Show more about this project"
-                className="-m-2 mt-4 block p-2 text-neutral-400 active:text-neutral-700"
+                className="-m-2 mt-4 landscape:mt-2 block p-2 text-neutral-400 active:text-neutral-700"
               >
                 ⌄
               </button>
             )}
           </div>
 
-          <div className="min-h-0 flex-1 px-6 pt-6 pb-2">
+          {/* min-h-[35dvh]: a floor under the media stage's own flex-1
+              share — dvh (not vh) so it tracks Safari's actual visible
+              viewport as its toolbar shows/hides, with no JS involved.
+              Applied unconditionally rather than landscape-gated: in
+              portrait there's already far more than 35dvh of room so this
+              never visibly changes anything there, but it also covers any
+              other short-viewport case (a small phone, a split-screen
+              window) beyond literally matching `orientation: landscape`.
+              This is what actually fixes "hero disappears in landscape" —
+              the sibling text block above and the carousel below are the
+              ones that compact/scroll instead, never this. */}
+          <div className="min-h-[35dvh] flex-1 pl-[max(env(safe-area-inset-left),1.5rem)] pr-[max(env(safe-area-inset-right),1.5rem)] pt-6 pb-2">
             <div className="relative h-full w-full" onClick={(e) => e.stopPropagation()}>
               {/* Both layers stay mounted the whole time and cross the
                   opposite way on opacity, in the same fixed frame (absolute
@@ -1106,6 +1426,8 @@ export default function PortfolioGallery({
                   alt={selectedProject.title}
                   poster={selectedProject.posters[allMedia[mobileHeroIndex]]}
                   active={mediaVisible}
+                  controls={hasNativeControls(selectedProject, allMedia[mobileHeroIndex])}
+                  reducedMotion={shouldReduceMotion ?? false}
                 />
               </div>
 
@@ -1152,7 +1474,7 @@ export default function PortfolioGallery({
           </div>
 
           <div
-            className="shrink-0 pt-8 px-6"
+            className="shrink-0 pl-[max(env(safe-area-inset-left),1.5rem)] pr-[max(env(safe-area-inset-right),1.5rem)] pt-8 landscape:pt-3"
             style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 16px)' }}
           >
             <motion.div
@@ -1167,7 +1489,8 @@ export default function PortfolioGallery({
                 isVideo(src) ? (
                   <motion.video
                     key={src}
-                    variants={galleryItem}
+                    variants={mobileGalleryItem}
+                    custom={{ isActive: i === mobileHeroIndex, reducedMotion: shouldReduceMotion ?? false }}
                     src={src}
                     poster={selectedProject.posters[src]}
                     muted
@@ -1175,16 +1498,17 @@ export default function PortfolioGallery({
                     playsInline
                     preload="metadata"
                     onClick={() => focusMedia(i)}
-                    className="h-20 w-auto shrink-0 snap-start rounded-[2px] cursor-pointer object-cover"
+                    className="h-20 landscape:h-14 w-auto shrink-0 snap-start rounded-[2px] cursor-pointer object-cover"
                   />
                 ) : (
                   <motion.img
                     key={src}
-                    variants={galleryItem}
+                    variants={mobileGalleryItem}
+                    custom={{ isActive: i === mobileHeroIndex, reducedMotion: shouldReduceMotion ?? false }}
                     src={src}
                     alt={`${selectedProject.title} ${i + 1}`}
                     onClick={() => focusMedia(i)}
-                    className="h-20 w-auto shrink-0 snap-start rounded-[2px] cursor-pointer object-cover"
+                    className="h-20 landscape:h-14 w-auto shrink-0 snap-start rounded-[2px] cursor-pointer object-cover"
                   />
                 )
               )}
@@ -1218,10 +1542,16 @@ export default function PortfolioGallery({
               ...(expandDown
                 ? { top: anchorRect.bottom + 24 }
                 : { bottom: window.innerHeight - anchorRect.top + 24 }),
-              maxWidth: 280,
+              maxWidth: DESCRIPTION_COLUMN_WIDTH,
               maxHeight: descriptionMaxHeight,
             }}
-            className="hidden lg:flex lg:flex-col z-20"
+            // break-words: a defensive floor under the maxWidth column
+            // itself — a long unbroken string (a URL, a credit name with
+            // no spaces) would otherwise widen this box past
+            // DESCRIPTION_COLUMN_WIDTH rather than wrapping, which is the
+            // one thing heroColumnLeft's clearance math assumes never
+            // happens.
+            className="hidden lg:flex lg:flex-col z-20 break-words"
           >
             <div className="shrink-0">
               <h1 className="text-sm font-medium">{selectedProject.title}</h1>
@@ -1286,12 +1616,22 @@ export default function PortfolioGallery({
             animate="show"
             exit="hidden"
             onClick={(e) => e.stopPropagation()}
+            // Deliberately cover-relative (anchorRect.right/left + the
+            // plain COVER_MEDIA_GAP), NOT heroColumnLeft — this strip sits
+            // in the cover's own row (top: anchorRect.top), not below/
+            // above it, so it never shares a vertical band with the
+            // description and needs no clearance from its width. Using
+            // heroColumnLeft here (as an earlier version of this fix did)
+            // pulled the whole strip away from the cover to make room for
+            // a description column it can never actually collide with,
+            // opening up a large, unintended empty gap between the cover
+            // and its own supporting-image sequence.
             style={{
               position: 'fixed',
               top: anchorRect.top,
               ...(expandRight
-                ? { left: anchorRect.right + 8 }
-                : { right: window.innerWidth - anchorRect.left + 8 }),
+                ? { left: anchorRect.right + COVER_MEDIA_GAP }
+                : { right: window.innerWidth - anchorRect.left + COVER_MEDIA_GAP }),
               maxWidth: expandRight
                 ? window.innerWidth - anchorRect.right - 40
                 : anchorRect.left - 40,
@@ -1340,11 +1680,25 @@ export default function PortfolioGallery({
             animate="show"
             exit="hidden"
             onClick={(e) => e.stopPropagation()}
+            // The wrapper's own maxWidth/maxHeight bound the *available
+            // media region*; the actual img/video below repeats both as
+            // its own inline max-width/max-height (not just width:'auto')
+            // so the element is genuinely contained rather than relying on
+            // the wrapper alone — a wrapper's maxWidth doesn't shrink an
+            // auto-sized child, it just gets overflowed by it (invisibly,
+            // since neither had overflow-hidden), which is exactly how a
+            // landscape image on a narrow window used to spill out past
+            // this box and into the description column next to it.
             style={{
               position: 'fixed',
+              // heroColumnLeft (NOT the gallery strip's cover-relative
+              // anchorRect.right + gap) — the hero sits in the same
+              // vertical band as the description, so unlike the strip
+              // above it, it genuinely needs clearance from the
+              // description's own width. See heroColumnLeft's comment.
               ...(expandRight
-                ? { left: anchorRect.right + 8, maxWidth: window.innerWidth - anchorRect.right - 40 }
-                : { right: window.innerWidth - anchorRect.left + 8, maxWidth: anchorRect.left - 40 }),
+                ? { left: heroColumnLeft, maxWidth: bigImageMaxWidth }
+                : { right: window.innerWidth - anchorRect.left + 8, maxWidth: bigImageMaxWidth }),
               ...(expandDown
                 ? { top: anchorRect.bottom + 16 }
                 : { bottom: window.innerHeight - anchorRect.top + 16 }),
@@ -1357,13 +1711,13 @@ export default function PortfolioGallery({
                 key={allMedia[focusedIndex]}
                 src={allMedia[focusedIndex]}
                 poster={selectedProject.posters[allMedia[focusedIndex]]}
-                controls
+                controls={hasNativeControls(selectedProject, allMedia[focusedIndex])}
                 autoPlay
                 muted
                 loop
                 playsInline
                 preload="auto"
-                style={{ maxHeight: bigImageMaxHeight, width: 'auto' }}
+                style={{ maxHeight: bigImageMaxHeight, maxWidth: bigImageMaxWidth, width: 'auto', height: 'auto' }}
                 className="rounded-[2px]"
               />
             ) : (
@@ -1371,7 +1725,7 @@ export default function PortfolioGallery({
                 key={allMedia[focusedIndex]}
                 src={allMedia[focusedIndex]}
                 alt={selectedProject.title}
-                style={{ maxHeight: bigImageMaxHeight, width: 'auto' }}
+                style={{ maxHeight: bigImageMaxHeight, maxWidth: bigImageMaxWidth, width: 'auto', height: 'auto' }}
                 className="rounded-[2px]"
               />
             )}
