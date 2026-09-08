@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { TOWER_ART } from './tower-art';
+import { useScrollLock } from '@/lib/scroll-lock';
 
 const SESSION_KEY = 'portfolio-loader-shown';
 const MIN_DURATION_MS = 2000;
@@ -229,17 +230,13 @@ export default function LoadingScreen({ coverImages }: { coverImages: string[] }
     });
   }, []);
 
-  useEffect(() => {
-    // Covers the pending (pre-resolution) shell too, not just the animated
-    // phase — the shell is already blocking the portfolio from view, so
-    // scroll should be locked for as long as anything is covering it.
-    if (done) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [done]);
+  // Covers the pending (pre-resolution) shell too, not just the animated
+  // phase — the shell is already blocking the portfolio from view, so
+  // scroll should be locked for as long as anything is covering it. Shares
+  // one reference-counted lock with PortfolioGallery (see lib/scroll-lock)
+  // rather than mutating document.body.style.overflow directly, so this
+  // finishing never releases a lock a still-open project also holds.
+  useScrollLock(!done);
 
   useEffect(() => {
     if (!shouldRender) return;

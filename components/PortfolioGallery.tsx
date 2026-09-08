@@ -3,6 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type Variants } from 'motion/react';
 import type { Project } from '@/data/projects';
+import { useScrollLock } from '@/lib/scroll-lock';
 
 export type ProjectWithGallery = Project & { gallery: string[]; posters: Record<string, string> };
 
@@ -385,6 +386,28 @@ function useImageReady(src: string | null) {
   return ready;
 }
 
+// Mirrors `value` into a ref on every render it changes, for effects that
+// need to call the LATEST version of a plain (non-memoized) function
+// without depending on it directly — depending on it directly would tear
+// the effect down and re-run it every render, since a plain function
+// declared in a component body gets a new identity each time. A generic
+// hook (rather than inlining this pattern at each call site) specifically
+// so the mirroring effect lives in its OWN function scope: eslint's
+// exhaustive-deps rule suggests wrapping a dependency in useCallback when
+// it can see the effect and the function's declaration in the same
+// scope, which isn't a fix available here (see navigateMedia's own
+// comment for why it can't be a useCallback) — from inside this hook,
+// `value` is just a generic parameter, the same reason
+// useSwipeNavigation's own onSwipeRef mirror (the pattern this
+// generalizes) was never flagged either.
+function useLatestRef<T>(value: T) {
+  const ref = useRef(value);
+  useEffect(() => {
+    ref.current = value;
+  }, [value]);
+  return ref;
+}
+
 // Detects a left/right swipe confined to whichever element `ref` points at
 // — the mobile main-media stage, and nothing else (the thumbnail carousel
 // and extended-info panel are separate elements this is never attached
@@ -707,6 +730,19 @@ export default function PortfolioGallery({
     const onPopState = () => {
       const slug = slugFromPath(window.location.pathname);
       setSelectedSlug(slug);
+      // Popstate never has a click to derive anchorRect from — landing
+      // directly on a project this way (e.g. back-back past an
+      // intermediate '/' onto a different /work/[slug]) has exactly the
+      // same "no click rect available" problem as a fresh direct entry.
+      // Resetting to null here re-arms the direct-entry effect below
+      // (keyed on selectedSlug && !anchorRect) instead of leaving it
+      // skipped by a stale rect measured for whichever project was open
+      // before. Harmless when popstate is just closing back to '/' or
+      // re-landing on the project that was already open — the exiting
+      // AnimatePresence elements keep the last rect they rendered with,
+      // and the direct-entry effect re-measures a fresh, safe one either
+      // way.
+      setAnchorRect(null);
       setFocusedIndex(null);
       setExtendedOpen(false);
       navigateMobile(slug ? 'project' : 'overview');
@@ -727,21 +763,103 @@ export default function PortfolioGallery({
     // navigateMobile change is cheap (one listener, swapped synchronously).
   }, [navigateMobile]);
 
-  // A project can now be selected from the very first render (via
-  // initialSlug, landing directly on /work/[slug]) with no click event to
-  // capture anchorRect from. Desktop's description/gallery/bigImage all
-  // require it, so synthesize one from the matching grid tile's real
-  // rendered position — useLayoutEffect so it's set before the first paint,
-  // avoiding a flash of missing overlay content. Mobile doesn't read
-  // anchorRect at all, so this is a no-op for it either way.
+  // A project can be selected with no click to derive anchorRect from —
+  // landing directly on /work/[slug] (initialSlug), or popstate landing
+  // straight on a project (see the popstate handler above, which resets
+  // anchorRect to null for exactly this reason). Desktop's description/
+  // gallery/bigImage all require a real, on-screen, non-zero anchorRect.
+  // Simply measuring the matching grid tile immediately, as this used to,
+  // isn't safe: on a fresh unscrolled page load a lower-row project's tile
+  // can sit far outside the viewport (confirmed live at `top: 1374px` in a
+  // 936px-tall viewport), and an unloaded <img>/<video> with no width/
+  // height attributes reports a zero-size rect until it has real intrinsic
+  // dimensions. Every anchor-relative position downstream would silently
+  // inherit whichever of those two problems applied.
+  //
+  // Runs only while selectedSlug is set and anchorRect is still null — a
+  // genuine click (openProject) always sets anchorRect synchronously in
+  // the same event handler, so this condition is never true for a
+  // click-driven open; it's specifically the "no click available" signal,
+  // and this whole effect is a no-op for that path — openProject's
+  // click-captured rect is never touched or re-measured here.
+  //
+  // useLayoutEffect so the scrollIntoView below runs before the browser's
+  // first paint of this frame (no visible pre-jump flash), even though the
+  // eventual setAnchorRect is necessarily async (ResizeObserver callbacks
+  // are never synchronous) — mobile doesn't read anchorRect at all, so
+  // this is inert there either way (see the zero-size guard below).
   useLayoutEffect(() => {
     if (!selectedSlug || anchorRect) return;
+
     const el = document.querySelector(
       `[data-project-slug="${selectedSlug}"] img, [data-project-slug="${selectedSlug}"] video`
     );
+    // Invalid slug (no matching project) or a tile that isn't in the DOM
+    // at all — fail safe rather than retry forever. Every anchor-dependent
+    // panel already guards on `anchorRect &&`, so this just means those
+    // panels stay unrendered, not a crash or an infinite measurement loop.
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    queueMicrotask(() => setAnchorRect(rect));
+
+    let cancelled = false;
+    let ro: ResizeObserver | null = null;
+    let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      ro?.disconnect();
+      ro = null;
+      if (failsafeTimer !== null) {
+        clearTimeout(failsafeTimer);
+        failsafeTimer = null;
+      }
+    };
+
+    const isSafeRect = (rect: DOMRect) =>
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right > 0 &&
+      rect.top < window.innerHeight &&
+      rect.left < window.innerWidth;
+
+    // Route-driven entry never had a click to position from, so — unlike
+    // openProject, which trusts the tile exactly where the user's cursor
+    // already was — this deliberately moves the viewport first: an
+    // instant (not smooth/animated) scroll, so the very next measurement
+    // reflects the final position synchronously with nothing to race.
+    el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
+
+    // Waits for the element's own rendered size rather than trusting a
+    // measurement taken right after the scroll above — an unloaded image
+    // has no intrinsic size yet regardless of where it's scrolled to.
+    // ResizeObserver fires once on observe() even for an element whose
+    // size never subsequently changes, so an already-cached/loaded image
+    // (the common case — this exact URL is very likely already in the
+    // browser cache from being used as a grid thumbnail) resolves on the
+    // very first callback.
+    ro = new ResizeObserver(() => {
+      if (cancelled) return;
+      const rect = el.getBoundingClientRect();
+      if (!isSafeRect(rect)) return;
+      cancelled = true;
+      cleanup();
+      setAnchorRect(rect);
+    });
+    ro.observe(el);
+
+    // Belt-and-suspenders for "missing media must fail safely": a
+    // genuinely broken/missing cover would otherwise leave this waiting
+    // forever with no visible consequence but a permanently-unresolved
+    // observer. Gives up quietly, leaving anchorRect null.
+    failsafeTimer = setTimeout(() => {
+      if (cancelled) return;
+      cancelled = true;
+      cleanup();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      cleanup();
+    };
   }, [selectedSlug, anchorRect]);
 
   // Keeps anchorRect correct while a project stays open across a viewport
@@ -821,6 +939,51 @@ export default function PortfolioGallery({
     }
   }, [mobileView]);
 
+  // Focus management for the open-project view. The underlying grid tile
+  // (a real <a>) naturally keeps browser focus after the click that opens
+  // it — harmless while the mouse was the input modality (no visible ring),
+  // but the moment ArrowLeft/ArrowRight is pressed to navigate media,
+  // :focus-visible activates on that still-focused tile and draws a blue
+  // rectangle around the whole (large, mostly-whitespace) grid cell behind
+  // the open project. desktopFocusRef / mobileFocusRef point at the two
+  // (breakpoint-exclusive) project-view containers focus moves to instead;
+  // focusMovedRef ensures that move happens once per open, not on every
+  // anchorRect/focusedIndex update. On close, focus is handed to `main`
+  // (mainFocusRef, tabIndex={-1}, outline suppressed) rather than back to
+  // the originating tile — restoring focus to a real, tabbable `<a>`
+  // re-triggers :focus-visible on it the instant Escape (a keydown) is
+  // what closed the project, reproducing the exact bug this all exists to
+  // avoid, just one step later.
+  const desktopFocusRef = useRef<HTMLDivElement | null>(null);
+  const mobileFocusRef = useRef<HTMLDivElement | null>(null);
+  const mainFocusRef = useRef<HTMLElement | null>(null);
+  const focusMovedRef = useRef(false);
+
+  useEffect(() => {
+    if (!selectedSlug) {
+      focusMovedRef.current = false;
+      return;
+    }
+    if (focusMovedRef.current || !anchorRect) return;
+    // Try the mobile stage first, then the desktop description panel — only
+    // one is ever actually rendered/visible at a given breakpoint (the
+    // other is `display:none` via its `lg:`/no-`lg:` classes), and .focus()
+    // on a non-rendered element is a silent no-op, so this is a safe,
+    // breakpoint-agnostic way to land on whichever one is real right now.
+    // On mobile the stage itself only mounts once useMobilePageTransition's
+    // own animated swap finishes (mobileView flips to 'project') — this can
+    // run before that and fail silently, which is why it's a dependency
+    // here too: it just re-fires, and focusMovedRef is only set once a
+    // focus() call has actually landed on one of the two containers.
+    mobileFocusRef.current?.focus({ preventScroll: true });
+    if (document.activeElement !== mobileFocusRef.current) {
+      desktopFocusRef.current?.focus({ preventScroll: true });
+    }
+    if (document.activeElement === mobileFocusRef.current || document.activeElement === desktopFocusRef.current) {
+      focusMovedRef.current = true;
+    }
+  }, [selectedSlug, anchorRect, mobileView]);
+
   const openProject = useCallback(
     (slug: string, el: Element) => {
       // window.location.pathname (unlike selectedSlug) updates synchronously
@@ -852,6 +1015,13 @@ export default function PortfolioGallery({
     setFocusedIndex(null);
     setExtendedOpen(false);
     navigateMobile('overview');
+    // Hand focus to the neutral `main` container rather than back to
+    // whichever tile opened this project — main has no visible outline
+    // (see its className below), so this can never itself produce a blue
+    // ring, unlike focusing a real tabbable <a>. Safe even for direct
+    // entry (initialSlug, or a popstate landing straight on a project),
+    // which never had an originating tile to begin with.
+    mainFocusRef.current?.focus({ preventScroll: true });
   }, [navigateMobile]);
 
   const goHome = useCallback(() => {
@@ -886,24 +1056,33 @@ export default function PortfolioGallery({
     }
   }, [selectedSlug, hardSetMobile]);
 
+  // Escape steps back one level at a time — focused hero first (just
+  // un-focus, landing back on the still-open cover/description/gallery),
+  // only closing the project entirely on a second press once nothing is
+  // focused. The "← Overview" link is unaffected by this and keeps
+  // returning directly to overview in one step regardless of focus state.
   useEffect(() => {
     if (!selectedSlug && !infoOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (selectedSlug) closeProject();
-      else setInfoOpen(false);
+      if (selectedSlug) {
+        if (focusedIndex !== null) setFocusedIndex(null);
+        else closeProject();
+      } else {
+        setInfoOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedSlug, infoOpen, closeProject]);
+  }, [selectedSlug, infoOpen, focusedIndex, closeProject]);
 
-  useEffect(() => {
-    if (!selectedSlug && !infoOpen) return;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [selectedSlug, infoOpen]);
+  // Shares one reference-counted lock with LoadingScreen (see
+  // lib/scroll-lock) instead of independently capturing/restoring
+  // document.body.style.overflow — two independent effects doing that let
+  // whichever finished last stomp the other's still-active lock (the
+  // loader exiting after a direct-entry project had already locked scroll
+  // would restore the pre-lock '' value and silently unlock the overview).
+  useScrollLock(Boolean(selectedSlug) || infoOpen);
 
   const selectedProject = projects.find((p) => p.slug === selectedSlug) ?? null;
 
@@ -1059,43 +1238,49 @@ export default function PortfolioGallery({
     };
   }, [mediaVisible]);
 
-  // Guards the swipe-driven preload step against rapid repeated swipes:
-  // each call gets a fresh token, and if a NEWER swipe is dispatched (or
-  // the open project changes) before an in-flight one's decode()/
-  // fallback-timer resolves, the older one's result is simply dropped
-  // rather than landing on a stale index after a fresher one already
-  // superseded it.
-  const swipeTokenRef = useRef(0);
+  // Guards the preload step against rapid repeated navigation: each call
+  // gets a fresh token, and if a NEWER navigation (swipe or keyboard) is
+  // dispatched — or the open project changes — before an in-flight one's
+  // decode()/fallback-timer resolves, the older one's result is simply
+  // dropped rather than landing on a stale index after a fresher one
+  // already superseded it.
+  const mediaNavTokenRef = useRef(0);
   useEffect(() => {
-    swipeTokenRef.current++;
+    mediaNavTokenRef.current++;
   }, [selectedSlug]);
 
-  // Advances the mobile hero to `nextIndex` (never wrapping — out-of-range
-  // is a silent no-op, so a swipe past either end just does nothing). Holds
+  // The one shared media-navigation function behind both mobile swipe and
+  // desktop/keyboard arrow-key input (see handleSwipe and the ArrowLeft/
+  // ArrowRight effect below) — advances to `nextIndex` in allMedia, never
+  // wrapping (out-of-range is a silent no-op, so navigating past either
+  // end just does nothing, matching mobile swipe's own behavior). Holds
   // the CURRENT media on screen while decoding the destination image (or,
   // for a video, committing immediately — decode() isn't the bottleneck
   // there, and the poster already covers the same "no blank frame" need
-  // the tap path already relies on) so MobileHeroStage's own crossfade
-  // never has to fade in a not-yet-painted frame. `commit` can end up
-  // called twice (both decode() settling and the fallback timer firing)
-  // — harmless, since a second identical setFocusedIndex is a no-op; the
-  // token check is what actually protects correctness, not call-once-ness.
-  // Deliberately a plain function (not useCallback) — `selectedProject` is
-  // a `.find()` result, and the React Compiler can't prove that reference
-  // stays stable, so wrapping this in manual memoization keyed on it just
-  // gets the memoization discarded; useSwipeNavigation's own onSwipeRef
-  // mirror already decouples its listeners from this identity changing
-  // every render, so there's nothing to gain from memoizing it anyway.
-  function swipeToIndex(nextIndex: number) {
+  // a tap already relies on) so MobileHeroStage's own crossfade never has
+  // to fade in a not-yet-painted frame; the same preload-before-commit
+  // behavior now also benefits desktop's focused-hero crossfade and
+  // keyboard navigation for free, since all three funnel through here.
+  // `commit` can end up called twice (both decode() settling and the
+  // fallback timer firing) — harmless, since a second identical
+  // setFocusedIndex is a no-op; the token check is what actually protects
+  // correctness, not call-once-ness. Deliberately a plain function (not
+  // useCallback) — `selectedProject` is a `.find()` result, and the React
+  // Compiler can't prove that reference stays stable, so wrapping this in
+  // manual memoization keyed on it just gets the memoization discarded;
+  // useSwipeNavigation's own onSwipeRef mirror already decouples its
+  // listeners from this identity changing every render, so there's
+  // nothing to gain from memoizing it anyway.
+  function navigateMedia(nextIndex: number) {
     if (!selectedProject || nextIndex < 0 || nextIndex >= allMedia.length) return;
-    const token = ++swipeTokenRef.current;
+    const token = ++mediaNavTokenRef.current;
     const nextSrc = allMedia[nextIndex];
 
     const commit = () => {
-      // A later swipe (or a project change) already superseded this one,
-      // so applying this stale result now would flash the wrong media
-      // back into view.
-      if (swipeTokenRef.current !== token) return;
+      // A later navigation (or a project change) already superseded this
+      // one, so applying this stale result now would flash the wrong
+      // media back into view.
+      if (mediaNavTokenRef.current !== token) return;
       setFocusedIndex(nextIndex);
       setExtendedOpen(false);
     };
@@ -1107,13 +1292,13 @@ export default function PortfolioGallery({
     const img = new Image();
     img.src = nextSrc;
     img.decode().then(commit, commit);
-    // Races the real decode so a slow/broken image can never leave a
-    // swipe feeling stuck.
+    // Races the real decode so a slow/broken image can never leave the
+    // navigation feeling stuck.
     setTimeout(commit, 400);
   }
 
   function handleSwipe(direction: 'left' | 'right') {
-    swipeToIndex(direction === 'left' ? mobileHeroIndex + 1 : mobileHeroIndex - 1);
+    navigateMedia(direction === 'left' ? mobileHeroIndex + 1 : mobileHeroIndex - 1);
   }
 
   // Only attached while the mobile project stage actually exists in the
@@ -1124,6 +1309,46 @@ export default function PortfolioGallery({
   // carries pointer-events-none while the extended-info panel is showing
   // (mediaVisible false), which keeps native touch hit-testing off it too.
   useSwipeNavigation(mediaLayerRef, handleSwipe, mobileView === 'project' && Boolean(selectedProject));
+
+  // navigateMedia is a plain (non-memoized) function that changes
+  // identity every render (see its own comment for why it can't be a
+  // useCallback), so the keyboard effect below reads it through this ref
+  // instead of depending on it directly, which would otherwise tear the
+  // window listener down and re-attach it on every unrelated re-render.
+  const navigateMediaRef = useLatestRef(navigateMedia);
+
+  // Keyboard equivalent of the swipe gesture above, reusing the exact same
+  // navigateMedia function — ArrowRight/ArrowLeft step through
+  // [cover, ...gallery] without wrapping, on both mobile and desktop
+  // (desktop's focused hero is driven by this same focusedIndex state).
+  // Ignores modified chords (Alt/Meta/Ctrl+Arrow — browser/OS history and
+  // window-management shortcuts on various platforms) rather than
+  // hijacking them. preventDefault is called only once navigateMedia is
+  // actually about to do something — at either end of allMedia this
+  // returns first, leaving ordinary browser behavior for the key alone.
+  // A separate effect/listener from the Escape handler below: the two
+  // have different active-conditions (this one only cares whether a
+  // project is open, not the Information panel) and mixing them would
+  // just tangle two unrelated concerns into one branch.
+  useEffect(() => {
+    if (!selectedProject) return;
+    const onArrowKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      const nextIndex = mobileHeroIndex + (e.key === 'ArrowRight' ? 1 : -1);
+      if (nextIndex < 0 || nextIndex >= allMedia.length) return;
+      e.preventDefault();
+      navigateMediaRef.current(nextIndex);
+    };
+    window.addEventListener('keydown', onArrowKey);
+    return () => window.removeEventListener('keydown', onArrowKey);
+    // allMedia.length (not allMedia itself) — allMedia is a fresh array
+    // literal every render, which would otherwise tear down and
+    // re-attach this listener on every unrelated re-render for no reason;
+    // only its length is actually read here. navigateMediaRef is included
+    // for exhaustive-deps correctness even though, as a ref, it's always
+    // the same stable object and never actually causes a re-run.
+  }, [selectedProject, mobileHeroIndex, allMedia.length, navigateMediaRef]);
 
   // Keeps the active thumbnail scrolled into view as mobileHeroIndex
   // changes for any reason (swipe, tap, or the reset-to-cover on
@@ -1154,7 +1379,9 @@ export default function PortfolioGallery({
 
   return (
     <main
-      className="min-h-screen overflow-x-hidden bg-background text-black"
+      ref={mainFocusRef}
+      tabIndex={-1}
+      className="min-h-screen overflow-x-hidden bg-background text-black outline-none"
       onClick={() => {
         if (selectedProject) closeProject();
         if (infoOpen) setInfoOpen(false);
@@ -1295,6 +1522,13 @@ export default function PortfolioGallery({
               key={project.id}
               href={`/work/${project.slug}`}
               data-project-slug={project.slug}
+              // Untabbable while its own project is open — it's still
+              // visible (it IS the pixel-identical "cover") and clickable,
+              // but Tab shouldn't be able to land back on it while the
+              // open-project view is what's keyboard-focused; see the
+              // focus-management effect above for where focus actually goes
+              // on open instead.
+              tabIndex={isSelected ? -1 : undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
@@ -1348,13 +1582,17 @@ export default function PortfolioGallery({
           transitionend rather than guessing at a duration. */}
       {mobileView === 'project' && selectedProject && (
         <div
-          ref={setMobileStage}
+          ref={(el) => {
+            setMobileStage(el);
+            mobileFocusRef.current = el;
+          }}
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             setFocusedIndex(null);
           }}
           style={{ paddingTop: headerHeight }}
-          className={`lg:hidden fixed inset-0 z-20 flex flex-col bg-background transition-opacity duration-[220ms] ease-out motion-reduce:transition-none ${
+          className={`lg:hidden fixed inset-0 z-20 flex flex-col bg-background outline-none transition-opacity duration-[220ms] ease-out motion-reduce:transition-none ${
             mobileOpaque ? 'opacity-100' : 'opacity-0'
           } ${mobileBusy ? 'pointer-events-none' : ''}`}
         >
@@ -1445,15 +1683,15 @@ export default function PortfolioGallery({
                     ref={mobileInfoScrollRef}
                     className="min-h-0 flex-1 overflow-y-auto subtle-scrollbar pb-3 pr-1 text-xs text-neutral-600 leading-relaxed space-y-4"
                   >
-                    {selectedProject.longDescription?.map((paragraph) => (
-                      <p key={paragraph}>{paragraph}</p>
+                    {selectedProject.longDescription?.map((paragraph, i) => (
+                      <p key={`${i}-${paragraph}`}>{paragraph}</p>
                     ))}
                     {selectedProject.credits && selectedProject.credits.length > 0 && (
                       <div>
                         <p className="mb-2 text-[10px] uppercase tracking-wider text-neutral-400">Credits</p>
                         <div className="space-y-1">
-                          {selectedProject.credits.map((line) => (
-                            <p key={line}>{line}</p>
+                          {selectedProject.credits.map((line, i) => (
+                            <p key={`${i}-${line}`}>{line}</p>
                           ))}
                         </div>
                       </div>
@@ -1521,6 +1759,8 @@ export default function PortfolioGallery({
         {selectedProject && anchorRect && (
           <motion.div
             key="description"
+            ref={desktopFocusRef}
+            tabIndex={-1}
             variants={fadeIn}
             initial="hidden"
             animate="show"
@@ -1551,7 +1791,7 @@ export default function PortfolioGallery({
             // DESCRIPTION_COLUMN_WIDTH rather than wrapping, which is the
             // one thing heroColumnLeft's clearance math assumes never
             // happens.
-            className="hidden lg:flex lg:flex-col z-20 break-words"
+            className="hidden lg:flex lg:flex-col z-20 break-words outline-none"
           >
             <div className="shrink-0">
               <h1 className="text-sm font-medium">{selectedProject.title}</h1>
@@ -1578,15 +1818,15 @@ export default function PortfolioGallery({
                   }`}
                 >
                   <div className="space-y-4 pb-3 pr-1 text-xs text-neutral-600 leading-relaxed">
-                    {selectedProject.longDescription?.map((paragraph) => (
-                      <p key={paragraph}>{paragraph}</p>
+                    {selectedProject.longDescription?.map((paragraph, i) => (
+                      <p key={`${i}-${paragraph}`}>{paragraph}</p>
                     ))}
                     {selectedProject.credits && selectedProject.credits.length > 0 && (
                       <div>
                         <p className="mb-2 text-[10px] uppercase tracking-wider text-neutral-400">Credits</p>
                         <div className="space-y-1">
-                          {selectedProject.credits.map((line) => (
-                            <p key={line}>{line}</p>
+                          {selectedProject.credits.map((line, i) => (
+                            <p key={`${i}-${line}`}>{line}</p>
                           ))}
                         </div>
                       </div>
@@ -1744,7 +1984,7 @@ export default function PortfolioGallery({
             <div className="px-8 sm:px-12 pt-24 sm:pt-32 pb-24">
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="mx-auto w-full max-w-md font-mono text-xs text-neutral-700 leading-relaxed"
+                className="mx-auto w-full max-w-md text-xs text-neutral-700 leading-relaxed"
               >
                 <p className="text-center text-sm text-black mb-20">Ezra Maätoke</p>
 

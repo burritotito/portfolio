@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Portfolio
 
-## Getting Started
+Ezra Maätoke's single-page portfolio/gallery site — a numbered project index that opens into a per-project detail view without a full page navigation.
 
-First, run the development server:
+## Stack
+
+- [Next.js](https://nextjs.org) 16 (App Router)
+- React 19
+- Tailwind CSS v4
+- [Motion](https://motion.dev) (`motion/react`) for animation
+
+This project pins a Next.js version newer than most LLM training data. If you're using an AI coding assistant here, see `AGENTS.md` — it points at `node_modules/next/dist/docs/` for the current App Router conventions.
+
+## Local setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # start the dev server at localhost:3000
+npm run build    # production build
+npm run start    # serve the production build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Project media
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Each project's supporting images/video live under `public/work/<slug>/` as flat numbered files: `01.jpg`, `02.png`, `03.mp4`, etc. (matching `/^(\d+)\.(jpe?g|png|mp4)$/i`). They're discovered automatically at request time by `lib/discover-images.ts` — sorted numerically, with the project's `cover` (set in `data/projects.ts`) excluded from the supporting-media list. There is no manual per-project image list to maintain: add, rename, or remove a file in the folder and the site picks it up on the next request.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+A video's poster frame, if one exists, is looked up by convention as `<filename>.png` next to the source file (e.g. `03.mp4` → `03.mp4.png`) and is optional — a video without one just has no poster.
 
-## Learn More
+`create-folders.sh` creates the `public/work/<slug>/` folder for every project slug listed in `data/projects.ts` (including any currently commented-out). Safe to rerun.
 
-To learn more about Next.js, take a look at the following resources:
+## Checks
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm run lint       # ESLint (flat config, eslint-config-next core-web-vitals + typescript)
+npx tsc --noEmit   # TypeScript
+npm run build      # production build (also type-checks)
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+No test suite is configured.
 
-## Deploy on Vercel
+## Deployment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Pushes to `main` deploy to Vercel automatically.

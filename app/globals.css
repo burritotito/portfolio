@@ -13,14 +13,40 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Helvetica, Arial, sans-serif;
+  /* "helvetica-neue-lt-pro" is the exact @font-face family name declared by
+     the Adobe Fonts (Typekit) kit linked in app/layout.tsx (kit id
+     xzz5zjj) — verified from the kit's own published CSS, not guessed.
+     That kit only declares weights 400 and 700 (regular/bold, each with an
+     italic face); a requested weight in between (e.g. Tailwind's
+     `font-medium` / 500) falls back to the browser's normal nearest-weight
+     matching against those two faces — expected, not a bug. The rest of
+     the stack is the fallback chain the font itself was standing in for
+     before this kit was added. */
+  font-family: "helvetica-neue-lt-pro", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+/* No visible focus indicator anywhere on the site — deliberate design
+   choice, not an oversight. Covers every focusable element (links,
+   buttons, and the tabIndex={-1} focus-management containers in
+   PortfolioGallery.tsx) and both the plain :focus outline browsers draw
+   by default and :focus-visible (the subset Chrome/Firefox draw only for
+   keyboard-origin focus, which is what was producing the blue rectangle
+   around a grid tile during arrow-key media navigation). box-shadow is
+   suppressed too in case a focus ring is ever built with one (e.g. a
+   Tailwind `ring-*` utility) instead of `outline`. Keyboard interaction
+   itself is untouched — arrow-key navigation, Escape, Tab, and the
+   focus-management logic in PortfolioGallery.tsx all still move real DOM
+   focus exactly as before; this only removes how that focus is painted. */
+*:focus,
+*:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .no-scrollbar {

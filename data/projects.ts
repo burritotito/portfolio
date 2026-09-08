@@ -9,7 +9,6 @@ export type Project = {
   description?: string;
   longDescription?: string[];
   credits?: string[];
-  images?: string[];
   // Video src paths (matching discovered gallery entries, e.g.
   // '/work/<slug>/03.mp4') that should keep native playback controls
   // instead of the default clean autoplay/muted/loop presentation — for
@@ -66,19 +65,6 @@ export const projects: Project[] = [
       '[Placeholder — replace with final project text.] Extended notes on this Starbucks campaign will cover how the art direction and set design worked together across a small number of setups, and the mood-board references that shaped the color palette and prop selection ahead of the shoot day.',
     ],
     credits: ['Creative Direction — [Name]', 'Set Design — [Name]', 'Production — [Name]'],
-  },
-  {
-    id: '3',
-    slug: 'uniqlo',
-    title: 'UTGP2025 x TATE MODERN',
-    categories: ['Art Direction'],
-    cover: '/work/uniqlo/01.jpg',
-    year: '2025',
-    role: 'Art Direction Assist',
-    description: 'Art direction assisting for the Uniqlo x Tate Modern collaboration, during my time at Monopo Tokyo.',
-    longDescription: [
-      'The UT Grand Prix (UTGP) is an annual global design competition that celebrates the T-shirt as a canvas for creative expression. This year, in partnership with Tate Modern, which is celebrating its 25th birthday, we\'ve invited designs from around the world under the theme "Create the Future: Be Inspired by Play." Find the perfect T-shirt that will inspire your future!',
-    ],
   },
   {
     id: '4',
@@ -195,22 +181,6 @@ export const projects: Project[] = [
     credits: ['In service to Zoo As Zoo'],
   },
   {
-    id: '8',
-    slug: 'grollz',
-    title: 'G-Rollz Summer Editorial',
-    categories: ['Art Direction'],
-    cover: '/work/grollz/01.jpg',
-    year: '2022',
-    role: 'Art Director, Producer',
-    description: 'G-Rollz Summer Editorial for their launch.',
-    credits: [
-      'Art Director — Ezra Maätoke',
-      'Photographer — Tyler Chan',
-      'Producer — Ezra Maätoke',
-      'Production Assistant — Gabriel Riedewald',
-    ],
-  },
-  {
     id: '9',
     slug: 'one-or-eight-mv-shoot',
     title: 'One or Eight (MV & Shoot)',
@@ -233,22 +203,8 @@ export const projects: Project[] = [
     description: 'This was for fun.',
     credits: ['Art Director — Ezra Maätoke', 'Photographers — Ezra Maätoke, Nilofar Attahi, and Charles Hardy'],
   },
-  { id: '12', slug: 'one-or-eight-x-kamiya', title: 'One or Eight x Kamiya', categories: ['Photography'], cover: '/work/one-or-eight-x-kamiya/01.jpg', year: '2026', role: 'Art Direction, Photographer', description: 'Shot the editorial for the capsule collection of Kamiya in collaboration with One or Eight.' },
 //  { id: '13', slug: 'zeeger-website', title: 'Zeeger Website', categories: ['Graphic Design'], cover: '/work/zeeger-website/01.png', year: '2026', role: 'Web Designer & Developer', description: "Web Design & Development for Zeeger Carpaij's Art Collection & Webshop." },
 //  { id: '14', slug: 'slawn-x-yachty', title: 'Slawn x Yachty', categories: ['Graphic Design'], cover: '/work/slawn-x-yachty/01.jpg', year: '2025', role: 'Web Designer & Developer', description: 'Web Design & Development for Slawn x Yachty by Exiit as Entrance.', credits: ['In service to Zoo As Zoo & EXIT as Entrance'] },
-  {
-    id: '15',
-    slug: 'paranoia',
-    title: 'Paranoia',
-    categories: ['Graphic Design'],
-    cover: '/work/paranoia/01.jpg',
-    year: '2022',
-    role: 'Art Direction, Graphic Design',
-    description:
-      'A zine made out of the need of trying to verbalise/visualize the feeling of paranoia, a feeling a lot of us felt at some point in our lives.',
-    credits: ['Art Director & Graphic Designer — Ezra Maätoke', 'Photographer — Marie Goto'],
-  },
-  { id: '16', slug: 'sophie-book', title: 'Sophie Book', categories: ['Graphic Design'], cover: '/work/sophie-book/01.jpg', year: '2024', role: 'Art Direction, Graphic Design', description: 'Book Design for Sophie Dieudonnée Interviews.' },
 //  { id: '17', slug: 'wingstop', title: 'Wingstop - House of Flavour', categories: ['Graphic Design'], cover: '/work/wingstop/01.jpg', year: '2026', role: 'Art Direction, (Motion) Graphic Designer', description: 'Motion Graphics done for the House of Flavor pop up for Wingstop.' },
 //  { id: '18', slug: 'euro', title: 'Euro', categories: ['Graphic Design'], cover: '/work/euro/01.png', year: '2025', role: 'Art Director, Graphic Designer', description: 'Art Directed & Designed the album rollout for YMCMB rapper euro\'s release "Just for you just because."' },
   { id: '19', slug: 'kaytranada', title: 'Kaytranada - Space Invader MV', categories: ['Set Design'], cover: '/work/kaytranada/01.jpg', year: '2025', role: 'Art Assist', description: 'Set design created for a Kaytranada project. [Placeholder copy — swap for your own words.]' },
@@ -378,4 +334,47 @@ export const projects: Project[] = [
     ],
   },
 //  { id: '26', slug: 'marshall-x-gliiico', title: 'Marshall x Gliiico', categories: ['Production'], cover: '/work/marshall-x-gliiico/01.jpg', year: '2026', role: 'Production Assistant', description: 'Production assistance for Marshall x Gliiico at Shokupan Inc.' },
+  { id: '16', slug: 'sophie-book', title: 'Sophie Book', categories: ['Graphic Design'], cover: '/work/sophie-book/01.jpg', year: '2024', role: 'Art Direction, Graphic Design', description: 'Book Design for Sophie Dieudonnée Interviews.' },
+  {
+    id: '15',
+    slug: 'paranoia',
+    title: 'Paranoia',
+    categories: ['Graphic Design'],
+    cover: '/work/paranoia/01.jpg',
+    year: '2022',
+    role: 'Art Direction, Graphic Design',
+    description:
+      'A zine made out of the need of trying to verbalise/visualize the feeling of paranoia, a feeling a lot of us felt at some point in our lives.',
+    credits: ['Art Director & Graphic Designer — Ezra Maätoke', 'Photographer — Marie Goto'],
+  },
+  { id: '12', slug: 'one-or-eight-x-kamiya', title: 'One or Eight x Kamiya', categories: ['Photography'], cover: '/work/one-or-eight-x-kamiya/01.jpg', year: '2026', role: 'Art Direction, Photographer', description: 'Shot the editorial for the capsule collection of Kamiya in collaboration with One or Eight.' },
+  {
+    id: '3',
+    slug: 'uniqlo',
+    title: 'UTGP2025 x TATE MODERN',
+    categories: ['Art Direction'],
+    cover: '/work/uniqlo/01.jpg',
+    year: '2025',
+    role: 'Art Direction Assist',
+    description: 'Art direction assisting for the Uniqlo x Tate Modern collaboration, during my time at Monopo Tokyo.',
+    longDescription: [
+      'The UT Grand Prix (UTGP) is an annual global design competition that celebrates the T-shirt as a canvas for creative expression. This year, in partnership with Tate Modern, which is celebrating its 25th birthday, we\'ve invited designs from around the world under the theme "Create the Future: Be Inspired by Play." Find the perfect T-shirt that will inspire your future!',
+    ],
+  },
+  {
+    id: '8',
+    slug: 'grollz',
+    title: 'G-Rollz Summer Editorial',
+    categories: ['Art Direction'],
+    cover: '/work/grollz/01.jpg',
+    year: '2022',
+    role: 'Art Director, Producer',
+    description: 'G-Rollz Summer Editorial for their launch.',
+    credits: [
+      'Art Director — Ezra Maätoke',
+      'Photographer — Tyler Chan',
+      'Producer — Ezra Maätoke',
+      'Production Assistant — Gabriel Riedewald',
+    ],
+  },
 ];
