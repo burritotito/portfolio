@@ -28,6 +28,30 @@ const galleryItem: Variants = {
 };
 
 export default function Home() {
+  const [unlocked, setUnlocked] = useState(false);
+  const [prompt, setPrompt] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    fetch('/api/portfolio-access', { cache: 'no-store' }).then(r => r.json()).then(d => setUnlocked(d.unlocked === true)).catch(() => {});
+  }, []);
+  async function unlock(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try {
+      const r = await fetch('/api/portfolio-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+      const d = await r.json();
+      if (!r.ok) { setError(d.error ?? 'Unable to unlock.'); return; }
+      setUnlocked(true); setPrompt(false); setPassword('');
+    } catch { setError('Unable to connect.'); } finally { setBusy(false); }
+  }
+  async function lock() {
+    try {
+      const r = await fetch('/api/portfolio-access', { method: 'DELETE' });
+      if (r.ok) { setUnlocked(false); closeProject(); }
+    } catch { setError('Unable to lock.'); }
+  }
   const [active, setActive] = useState('All');
   const [selectedSlug, setSelectedSlug] = useState<string | null>(() =>
     typeof window !== 'undefined' ? slugFromPath(window.location.pathname) : null
@@ -60,7 +84,7 @@ export default function Home() {
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedSlug, closeProject]);
 
-  const selectedProject = projects.find((p) => p.slug === selectedSlug) ?? null;
+  const selectedProject = projects.find((p) => p.slug === selectedSlug && (!p.restricted || unlocked)) ?? null;
 
   const expandDown = anchorRect ? anchorRect.top < window.innerHeight / 2 : true;
   const expandRight = anchorRect ? anchorRect.left < window.innerWidth / 2 : true;
@@ -97,11 +121,12 @@ export default function Home() {
             ← Overview
           </button>
         )}
-        <span>Information</span>
+        <div className="flex items-center gap-4"><button onClick={() => unlocked ? void lock() : (setError(''), setPrompt(true))} className="opacity-60 hover:opacity-100">{unlocked ? 'Lock work' : 'Unlock work'}</button><span>Information</span></div>
       </header>
 
       <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-16 gap-y-24 px-8 sm:px-12 py-16">
         {projects.map((project, i) => {
+          const locked = Boolean(project.restricted && !unlocked);
           const matches = active === 'All' || project.categories.includes(active);
           const isSelected = project.slug === selectedSlug;
           const visible = matches && (!selectedProject || isSelected);
@@ -109,8 +134,9 @@ export default function Home() {
           return (
             <a
               key={project.id}
-              href={`/work/${project.slug}`}
+              href={locked ? '#' : `/work/${project.slug}`}
               onClick={(e) => {
+                if (locked) { e.preventDefault(); setError(''); setPrompt(true); return; }
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();
                 if (!selectedProject) openProject(project.slug, e.currentTarget);
@@ -121,12 +147,13 @@ export default function Home() {
                 <span className="block text-[10px] text-neutral-500 mb-2">
                   {String(i + 1).padStart(2, '0')}.
                 </span>
-                <div className="aspect-[3/4] w-40 bg-neutral-100 overflow-hidden">
-                  <img
-                    src={project.cover}
-                    alt={project.title}
+                <div className="relative aspect-[3/4] w-40 bg-neutral-100 overflow-hidden">
+                  {(!locked || project.preview) && <img
+                    src={locked ? project.preview : project.cover}
+                    alt={locked ? "Private project preview" : project.title}
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[0.98]"
-                  />
+                  />}
+                  {locked && <span className="absolute inset-0 flex items-center justify-center" aria-label="Locked project"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="bg-white/80 rounded p-0.5"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>}
                 </div>
               </motion.div>
             </a>
@@ -134,6 +161,15 @@ export default function Home() {
         })}
       </section>
 
+      {prompt && <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/75 p-6" onClick={() => setPrompt(false)}>
+        <form role="dialog" aria-modal="true" aria-label="Unlock private work" onClick={e => e.stopPropagation()} onSubmit={unlock} className="w-full max-w-xs bg-white border border-neutral-200 p-6 text-sm">
+          <div className="flex justify-between mb-4"><h2>Unlock private work</h2><button type="button" aria-label="Close" onClick={() => setPrompt(false)}>×</button></div>
+          <label htmlFor="portfolio-password" className="block text-xs mb-2">Password</label>
+          <input id="portfolio-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} className="w-full border border-neutral-300 p-2" required />
+          {error && <p role="alert" className="mt-2 text-xs">{error}</p>}
+          <button type="submit" disabled={busy} className="mt-4 underline">{busy ? 'Unlocking…' : 'Unlock'}</button>
+        </form>
+      </div>}
       <AnimatePresence>
         {selectedProject && anchorRect && (
           <>
