@@ -7,6 +7,7 @@ import PortfolioUnlock from '@/components/PortfolioUnlock';
 import { useScrollLock } from '@/lib/scroll-lock';
 
 export type ProjectWithGallery = Omit<Project, 'privateMedia'> & {
+  thumbnail?: string;
   gallery: string[];
   posters: Record<string, string>;
   locked?: boolean;
@@ -1627,7 +1628,7 @@ export default function PortfolioGallery({
                         />
                       )}
                     </div>
-                  ) : isVideo(project.cover) ? (
+                  ) : isVideo(project.cover) && (isSelected || !project.thumbnail) ? (
                     <motion.video
                       src={project.cover}
                       poster={project.posters[project.cover]}
@@ -1639,8 +1640,9 @@ export default function PortfolioGallery({
                     />
                   ) : (
                     <motion.img
-                      src={project.cover}
+                      src={isSelected ? project.cover : project.thumbnail ?? project.cover}
                       alt={project.title}
+                      loading={i < 4 || isSelected ? 'eager' : 'lazy'}
                       className="h-auto w-auto max-w-[clamp(80px,24vw,115px)] max-h-[clamp(80px,24vw,115px)] rounded-[2px] transition-transform duration-300 group-hover:scale-[0.98] lg:max-w-[clamp(110px,10vw,180px)] lg:max-h-[clamp(110px,10vw,180px)]"
                     />
                   )}

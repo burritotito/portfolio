@@ -7,7 +7,10 @@ export default async function Page() {
 
   return (
     <>
-      <LoadingScreen coverImages={projects.flatMap((project) => project.cover ? [project.cover] : [])} />
+      <LoadingScreen coverImages={projects.slice(0, 4).flatMap((project) => {
+        const image = project.thumbnail ?? (project.locked ? project.cover : undefined);
+        return image ? [image] : [];
+      })} />
       <PortfolioGallery projects={projects} />
     </>
   );

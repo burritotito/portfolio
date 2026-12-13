@@ -8,10 +8,16 @@ export async function getProjectsWithGallery(): Promise<ProjectWithGallery[]> {
 
   return baseProjects.map(({ privateMedia, ...project }) => {
     if (!privateMedia) {
+      const posters = discoverPosters(project.slug);
+      const image = /\.mp4$/i.test(project.cover) ? posters[project.cover] : project.cover;
+      const thumbnail = image?.startsWith('/work/')
+        ? image.replace('/work/', '/thumbnails/') + '.webp'
+        : undefined;
       return {
         ...project,
         gallery: discoverSupportingImages(project.slug, project.cover),
-        posters: discoverPosters(project.slug),
+        posters,
+        thumbnail,
       };
     }
 
