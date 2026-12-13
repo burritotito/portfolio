@@ -27,13 +27,7 @@ export const projects: Project[] = [
     cover: '/work/champion-x-undercover/01.jpg',
     year: '2025',
     role: 'Art Direction Assist',
-    description:
-      "Launch imagery and video for Undercover & Champion's first collaboration collection. Art Direction Assisted at Shokupan Inc.",
-    longDescription: [
-      '[Placeholder — replace with final project text.] This section will expand on the creative direction process behind the Champion x Undercover collaboration, including the early reference-gathering stage, how the archive research fed into the final visual language, and the specific constraints the brand collaboration placed on tone and color.',
-      'A second paragraph will walk through the production stage itself — how the set was built, how wardrobe and props were sourced, and any last-minute changes made on the day of the shoot.',
-      'A closing paragraph will cover post-production decisions (retouching, sequencing, and how the final set of images was edited down from a larger shoot) and reflect on what this project contributed to the broader body of work.',
-    ],
+    description: 'I assisted with art direction at Shokupan Inc. for the launch stills and video for Champion and Undercover’s first collection together.',
     credits: [
       'Production Company — SHOKUPAN.INC',
       'Creative Director — Debbie Pan',
@@ -65,11 +59,7 @@ export const projects: Project[] = [
     },
     year: '2025',
     role: 'Art Direction Assist, Set Design Assist',
-    description: 'Assisted with the Art Direction and Set Design at Shokupan Inc.',
-    longDescription: [
-      '[Placeholder — replace with final project text.] Extended notes on this Starbucks campaign will cover how the art direction and set design worked together across a small number of setups, and the mood-board references that shaped the color palette and prop selection ahead of the shoot day.',
-    ],
-    credits: ['Creative Direction — [Name]', 'Set Design — [Name]', 'Production — [Name]'],
+    description: 'I assisted with art direction and set design at Shokupan Inc. for the Starbucks Stand by BEAMS campaign.',
   },
   {
     id: '4',
@@ -182,7 +172,7 @@ export const projects: Project[] = [
     year: '2026',
     role: 'Art Direction Assist, Graphic Designer',
     description:
-      'Graphic Design and Art Direction Assistance for the rollout of Bella Poarch new single and music video "Ribcage." I created and exprimented multiple graphic elements used in the social media rollout and the music video.',
+      'I created graphics for Bella Poarch’s “Ribcage” music video and social rollout and assisted with art direction.',
     credits: ['In service to Zoo As Zoo'],
   },
   {
@@ -216,7 +206,7 @@ export const projects: Project[] = [
     privateMedia: {
       preview: '/previews/kaytranada.webp',
       gallery: ['02.jpg', '03.jpg', '04.jpg', '05.jpg', '06.jpg', '07.jpg', '08.jpg', '09.jpg', '010.jpg', '011.jpg', '012.jpg'],
-    }, year: '2025', role: 'Art Assist', description: 'Set design created for a Kaytranada project. [Placeholder copy — swap for your own words.]' },
+    }, year: '2025', role: 'Art Assist', description: 'I assisted the art department on Kaytranada’s “Space Invader” music video.' },
   {
     id: '20',
     slug: 'team-rocket',
