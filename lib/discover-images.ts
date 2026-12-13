@@ -1,18 +1,15 @@
-import fs from 'node:fs';
 import path from 'node:path';
+
+const publicWorkFiles: Record<string, string[]> = JSON.parse(process.env.PUBLIC_WORK_FILES ?? '{}');
+
+export function hasPublicWorkDirectory(slug: string): boolean {
+  return Object.hasOwn(publicWorkFiles, slug);
+}
 
 const NUMBERED_IMAGE_PATTERN = /^(\d+)\.(jpe?g|png|mp4)$/i;
 
 function discoverNumberedImages(slug: string): string[] {
-  const dir = path.join(process.cwd(), 'public', 'work', slug);
-
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return [];
-  }
-
+  const entries = hasPublicWorkDirectory(slug) ? publicWorkFiles[slug] : [];
   return entries
     .map((name) => {
       const match = name.match(NUMBERED_IMAGE_PATTERN);
@@ -37,13 +34,12 @@ export function discoverSupportingImages(slug: string, cover: string): string[] 
 // video added without a generated poster degrades gracefully instead of
 // pointing at a 404.
 export function discoverPosters(slug: string): Record<string, string> {
-  const dir = path.join(process.cwd(), 'public', 'work', slug);
   const posters: Record<string, string> = {};
 
   for (const src of discoverNumberedImages(slug)) {
     if (!/\.mp4$/i.test(src)) continue;
     const name = path.basename(src);
-    if (fs.existsSync(path.join(dir, `${name}.png`))) {
+    if (publicWorkFiles[slug].includes(`${name}.png`)) {
       posters[src] = `/work/${slug}/${name}.png`;
     }
   }

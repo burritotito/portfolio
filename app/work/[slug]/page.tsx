@@ -4,11 +4,11 @@ import LoadingScreen from '@/components/LoadingScreen';
 
 export default async function WorkSlugPage(props: PageProps<'/work/[slug]'>) {
   const { slug } = await props.params;
-  const projects = getProjectsWithGallery();
+  const projects = await getProjectsWithGallery();
 
   return (
     <>
-      <LoadingScreen coverImages={projects.map((project) => project.cover)} />
+      <LoadingScreen coverImages={projects.flatMap((project) => project.cover ? [project.cover] : [])} />
       <PortfolioGallery projects={projects} initialSlug={slug} />
     </>
   );

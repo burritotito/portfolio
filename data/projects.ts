@@ -4,6 +4,7 @@ export type Project = {
   title: string;
   categories: string[];
   cover: string;
+  privateMedia?: { preview?: string; gallery?: string[] };
   year?: string;
   role?: string;
   description?: string;

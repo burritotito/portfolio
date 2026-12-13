@@ -1,11 +1,46 @@
 import { projects as baseProjects } from '@/data/projects';
-import { discoverSupportingImages, discoverPosters } from '@/lib/discover-images';
+import { discoverSupportingImages, discoverPosters, hasPublicWorkDirectory } from '@/lib/discover-images';
+import { hasPortfolioAccess } from '@/lib/portfolio-access';
 import type { ProjectWithGallery } from '@/components/PortfolioGallery';
 
-export function getProjectsWithGallery(): ProjectWithGallery[] {
-  return baseProjects.map((project) => ({
-    ...project,
-    gallery: discoverSupportingImages(project.slug, project.cover),
-    posters: discoverPosters(project.slug),
-  }));
+export async function getProjectsWithGallery(): Promise<ProjectWithGallery[]> {
+  const unlocked = baseProjects.some((project) => project.privateMedia) && await hasPortfolioAccess();
+
+  return baseProjects.map(({ privateMedia, ...project }) => {
+    if (!privateMedia) {
+      return {
+        ...project,
+        gallery: discoverSupportingImages(project.slug, project.cover),
+        posters: discoverPosters(project.slug),
+      };
+    }
+
+    if (hasPublicWorkDirectory(project.slug)) {
+      throw new Error('Remove the public media directory for restricted project ' + project.slug);
+    }
+
+    if (!unlocked) {
+      return {
+        id: project.id,
+        slug: project.slug,
+        title: 'Private project',
+        categories: project.categories,
+        cover: privateMedia.preview?.match(/^\/previews\/[a-z0-9_-]+\.(jpe?g|png|webp)$/i)?.[0] ?? '',
+        gallery: [],
+        posters: {},
+        locked: true,
+        restricted: true,
+      };
+    }
+
+    const mediaUrl = (file: string) => '/api/private-work/' + project.slug + '/' + file;
+    return {
+      ...project,
+      cover: mediaUrl(project.cover),
+      gallery: (privateMedia.gallery ?? []).map(mediaUrl),
+      posters: {},
+      videoControls: project.videoControls?.map(mediaUrl),
+      restricted: true,
+    };
+  });
 }
