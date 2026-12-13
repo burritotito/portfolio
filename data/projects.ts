@@ -58,7 +58,11 @@ export const projects: Project[] = [
     slug: 'starbucks',
     title: 'STARBUCKS STAND by BEAMS campaign',
     categories: ['Art Direction', 'Set Design'],
-    cover: '/work/starbucks/01.mp4',
+    cover: '01.mp4',
+    privateMedia: {
+      preview: '/previews/starbucks.webp',
+      gallery: ['03.jpg', '04.jpg', '05.jpg', '06.jpg', '07.jpg', '08.jpg', '09.jpg', '010.jpg', '011.jpg', '012.jpg', '013.jpeg', '014.jpeg', '015.jpg', '016.jpg'],
+    },
     year: '2025',
     role: 'Art Direction Assist, Set Design Assist',
     description: 'Assisted with the Art Direction and Set Design at Shokupan Inc.',
@@ -208,7 +212,11 @@ export const projects: Project[] = [
 //  { id: '14', slug: 'slawn-x-yachty', title: 'Slawn x Yachty', categories: ['Graphic Design'], cover: '/work/slawn-x-yachty/01.jpg', year: '2025', role: 'Web Designer & Developer', description: 'Web Design & Development for Slawn x Yachty by Exiit as Entrance.', credits: ['In service to Zoo As Zoo & EXIT as Entrance'] },
 //  { id: '17', slug: 'wingstop', title: 'Wingstop - House of Flavour', categories: ['Graphic Design'], cover: '/work/wingstop/01.jpg', year: '2026', role: 'Art Direction, (Motion) Graphic Designer', description: 'Motion Graphics done for the House of Flavor pop up for Wingstop.' },
 //  { id: '18', slug: 'euro', title: 'Euro', categories: ['Graphic Design'], cover: '/work/euro/01.png', year: '2025', role: 'Art Director, Graphic Designer', description: 'Art Directed & Designed the album rollout for YMCMB rapper euro\'s release "Just for you just because."' },
-  { id: '19', slug: 'kaytranada', title: 'Kaytranada - Space Invader MV', categories: ['Set Design'], cover: '/work/kaytranada/01.jpg', year: '2025', role: 'Art Assist', description: 'Set design created for a Kaytranada project. [Placeholder copy — swap for your own words.]' },
+  { id: '19', slug: 'kaytranada', title: 'Kaytranada - Space Invader MV', categories: ['Set Design'], cover: '01.jpg',
+    privateMedia: {
+      preview: '/previews/kaytranada.webp',
+      gallery: ['02.jpg', '03.jpg', '04.jpg', '05.jpg', '06.jpg', '07.jpg', '08.jpg', '09.jpg', '010.jpg', '011.jpg', '012.jpg'],
+    }, year: '2025', role: 'Art Assist', description: 'Set design created for a Kaytranada project. [Placeholder copy — swap for your own words.]' },
   {
     id: '20',
     slug: 'team-rocket',
@@ -354,7 +362,11 @@ export const projects: Project[] = [
     slug: 'uniqlo',
     title: 'UTGP2025 x TATE MODERN',
     categories: ['Art Direction'],
-    cover: '/work/uniqlo/01.jpg',
+    cover: '01.jpg',
+    privateMedia: {
+      preview: '/previews/uniqlo.webp',
+      gallery: ['02.jpg', '03.jpg', '04.jpg', '05.jpg', '06.jpg', '07.jpg', '08.jpg', '09.jpg', '010.jpg', '011.jpg', '012.jpg'],
+    },
     year: '2025',
     role: 'Art Direction Assist',
     description: 'Art direction assisting for the Uniqlo x Tate Modern collaboration, during my time at Monopo Tokyo.',
