@@ -3,7 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type Variants } from 'motion/react';
 import type { Project } from '@/data/projects';
-import PortfolioUnlock, { LockIcon } from '@/components/PortfolioUnlock';
+import PortfolioUnlock from '@/components/PortfolioUnlock';
 import { useScrollLock } from '@/lib/scroll-lock';
 
 export type ProjectWithGallery = Omit<Project, 'privateMedia'> & {
@@ -1431,7 +1431,6 @@ export default function PortfolioGallery({
       disabled={lockBusy}
       className="inline-flex items-center gap-1 opacity-50 transition-opacity hover:opacity-100"
     >
-      <LockIcon />
       {privateWorkUnlocked ? 'Lock work' : 'Unlock work'}
     </button>
   );
@@ -1627,9 +1626,6 @@ export default function PortfolioGallery({
                           className="h-auto w-auto max-w-[clamp(80px,24vw,115px)] max-h-[clamp(80px,24vw,115px)] scale-110 blur-sm lg:max-w-[clamp(110px,10vw,180px)] lg:max-h-[clamp(110px,10vw,180px)]"
                         />
                       )}
-                      <span className="absolute grid size-6 place-items-center rounded-full bg-white/85">
-                        <LockIcon />
-                      </span>
                     </div>
                   ) : isVideo(project.cover) ? (
                     <motion.video
