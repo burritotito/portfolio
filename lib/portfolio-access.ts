@@ -5,7 +5,7 @@ export const cookieName = 'portfolio_access';
 const sessionSeconds = 8 * 60 * 60;
 
 export function accessConfigured() {
-  return (process.env.PORTFOLIO_PASSWORD?.length ?? 0) >= 24
+  return (process.env.PORTFOLIO_PASSWORD?.length ?? 0) >= 7
     && (process.env.PORTFOLIO_SESSION_SECRET?.length ?? 0) >= 32;
 }
 
