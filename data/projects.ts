@@ -6,6 +6,8 @@ export type Project = {
   cover: string;
   description?: string;
   images?: string[];
+  restricted?: boolean;
+  preview?: string;
 };
 
 export const projects: Project[] = [
