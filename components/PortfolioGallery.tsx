@@ -3,9 +3,15 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type Variants } from 'motion/react';
 import type { Project } from '@/data/projects';
+import PortfolioUnlock from '@/components/PortfolioUnlock';
 import { useScrollLock } from '@/lib/scroll-lock';
 
-export type ProjectWithGallery = Project & { gallery: string[]; posters: Record<string, string> };
+export type ProjectWithGallery = Omit<Project, 'privateMedia'> & {
+  gallery: string[];
+  posters: Record<string, string>;
+  locked?: boolean;
+  restricted?: boolean;
+};
 
 function slugFromPath(path: string) {
   const match = path.match(/^\/work\/([^/]+)/);
@@ -652,6 +658,14 @@ export default function PortfolioGallery({
   projects: ProjectWithGallery[];
   initialSlug?: string | null;
 }) {
+  const hasPrivateWork = projects.some((project) => project.restricted);
+  const privateWorkUnlocked = projects.some((project) => project.restricted && !project.locked);
+  const lockedInitialSlug = projects.find((project) => project.slug === initialSlug && project.locked)?.slug;
+  const [unlockPrompt, setUnlockPrompt] = useState<{ slug: string | null } | null>(
+    lockedInitialSlug ? { slug: lockedInitialSlug } : null,
+  );
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockError, setLockError] = useState('');
   const categories = ['All', ...Array.from(new Set(projects.flatMap((p) => p.categories)))];
   const rows = Math.ceil(projects.length / 4);
 
@@ -673,7 +687,7 @@ export default function PortfolioGallery({
   // not window.location — reading window here would only match the server's
   // render for the "/" route and mismatch on "/work/[slug]", since the
   // server has no window to read from.
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(initialSlug);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(lockedInitialSlug ? null : initialSlug);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -706,7 +720,7 @@ export default function PortfolioGallery({
     navigate: navigateMobile,
     hardSet: hardSetMobile,
     setStage: setMobileStage,
-  } = useMobilePageTransition(initialSlug ? 'project' : 'overview');
+  } = useMobilePageTransition(initialSlug && !lockedInitialSlug ? 'project' : 'overview');
 
   // The overview grid <section> itself, kept regardless of mobileView (it
   // never actually unmounts — only class-toggled hidden/grid — unlike
@@ -729,7 +743,9 @@ export default function PortfolioGallery({
   useEffect(() => {
     const onPopState = () => {
       const slug = slugFromPath(window.location.pathname);
-      setSelectedSlug(slug);
+      const locked = projects.some((project) => project.slug === slug && project.locked);
+      setUnlockPrompt(locked ? { slug } : null);
+      setSelectedSlug(locked ? null : slug);
       // Popstate never has a click to derive anchorRect from — landing
       // directly on a project this way (e.g. back-back past an
       // intermediate '/' onto a different /work/[slug]) has exactly the
@@ -745,7 +761,7 @@ export default function PortfolioGallery({
       setAnchorRect(null);
       setFocusedIndex(null);
       setExtendedOpen(false);
-      navigateMobile(slug ? 'project' : 'overview');
+      navigateMobile(slug && !locked ? 'project' : 'overview');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -761,7 +777,16 @@ export default function PortfolioGallery({
     // target === view guard would silently no-op forever, leaving
     // mobileView stuck and the page blank. Re-subscribing here on every
     // navigateMobile change is cheap (one listener, swapped synchronously).
-  }, [navigateMobile]);
+  }, [navigateMobile, projects]);
+
+  useEffect(() => {
+    if (!privateWorkUnlocked) return;
+    const recheckAccess = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', recheckAccess);
+    return () => window.removeEventListener('pageshow', recheckAccess);
+  }, [privateWorkUnlocked]);
 
   // A project can be selected with no click to derive anchorRect from —
   // landing directly on /work/[slug] (initialSlug), or popstate landing
@@ -1377,6 +1402,39 @@ export default function PortfolioGallery({
     }
   }, [extendedOpen]);
 
+  async function togglePrivateWork() {
+    setMenuOpen(false);
+    if (!privateWorkUnlocked) {
+      setUnlockPrompt({ slug: null });
+      return;
+    }
+    setLockBusy(true);
+    setLockError('');
+    try {
+      const response = await fetch('/api/portfolio-access', { method: 'DELETE' });
+      if (response.ok) {
+        if (selectedProject?.restricted) window.location.replace('/');
+        else window.location.reload();
+        return;
+      }
+    } catch {
+      // A retry is available from the same control.
+    }
+    setLockError('Unable to lock private work. Try again.');
+    setLockBusy(false);
+  }
+
+  const privateWorkControl = hasPrivateWork && (
+    <button
+      type="button"
+      onClick={togglePrivateWork}
+      disabled={lockBusy}
+      className="inline-flex items-center gap-1 opacity-50 transition-opacity hover:opacity-100"
+    >
+      {privateWorkUnlocked ? 'Lock work' : 'Unlock work'}
+    </button>
+  );
+
   return (
     <main
       ref={mainFocusRef}
@@ -1425,6 +1483,7 @@ export default function PortfolioGallery({
                 ← Overview
               </button>
             )}
+            {privateWorkControl}
             <button
               onClick={toggleInfo}
               className={`transition-opacity ${infoOpen ? 'opacity-100 underline' : 'opacity-50 hover:opacity-100'}`}
@@ -1433,7 +1492,8 @@ export default function PortfolioGallery({
             </button>
           </div>
 
-          <div className="xl:hidden">
+          <div className="flex items-baseline gap-4 xl:hidden">
+            {privateWorkControl}
             {selectedProject || infoOpen ? (
               <button
                 type="button"
@@ -1455,6 +1515,7 @@ export default function PortfolioGallery({
             )}
           </div>
         </header>
+        {lockError && <p role="alert" className="px-6 pb-2 text-xs">{lockError}</p>}
 
         <AnimatePresence>
           {menuOpen && !selectedProject && !infoOpen && (
@@ -1529,10 +1590,15 @@ export default function PortfolioGallery({
               // focus-management effect above for where focus actually goes
               // on open instead.
               tabIndex={isSelected ? -1 : undefined}
+              aria-label={project.locked ? 'Unlock private project ' + String(i + 1).padStart(2, '0') : undefined}
               onClick={(e) => {
                 e.stopPropagation();
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();
+                if (project.locked) {
+                  setUnlockPrompt({ slug: project.slug });
+                  return;
+                }
                 if (!selectedProject) {
                   const media = e.currentTarget.querySelector('img, video');
                   if (media) openProject(project.slug, media);
@@ -1551,7 +1617,17 @@ export default function PortfolioGallery({
                   {String(i + 1).padStart(2, '0')}.
                 </span>
                 <div className="flex justify-center lg:absolute lg:left-1/2 lg:top-[42px] lg:-translate-x-1/2">
-                  {isVideo(project.cover) ? (
+                  {project.locked ? (
+                    <div className="relative grid min-h-20 min-w-20 place-items-center overflow-hidden rounded-[2px] bg-neutral-100">
+                      {project.cover && (
+                        <motion.img
+                          src={project.cover}
+                          alt=""
+                          className="h-auto w-auto max-w-[clamp(80px,24vw,115px)] max-h-[clamp(80px,24vw,115px)] scale-110 blur-sm lg:max-w-[clamp(110px,10vw,180px)] lg:max-h-[clamp(110px,10vw,180px)]"
+                        />
+                      )}
+                    </div>
+                  ) : isVideo(project.cover) ? (
                     <motion.video
                       src={project.cover}
                       poster={project.posters[project.cover]}
@@ -1574,6 +1650,10 @@ export default function PortfolioGallery({
           );
         })}
       </section>
+
+      {unlockPrompt && (
+        <PortfolioUnlock slug={unlockPrompt.slug} onClose={() => setUnlockPrompt(null)} />
+      )}
 
       {/* Mobile project page: mounted only while mobileView === 'project'
           (never both this and the overview at once), plain CSS opacity —
