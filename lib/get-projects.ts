@@ -40,11 +40,15 @@ export async function getProjectsWithGallery(): Promise<ProjectWithGallery[]> {
     }
 
     const mediaUrl = (file: string) => '/api/private-work/' + project.slug + '/' + file;
+    const cover = mediaUrl(project.cover);
+    const still = project.slug === 'starbucks' ? privateMedia.gallery?.[0] : undefined;
+    const thumbnail = still ? mediaUrl(still) : undefined;
     return {
       ...project,
-      cover: mediaUrl(project.cover),
+      cover,
+      thumbnail,
       gallery: (privateMedia.gallery ?? []).map(mediaUrl),
-      posters: {},
+      posters: thumbnail ? { [cover]: thumbnail } : {},
       videoControls: project.videoControls?.map(mediaUrl),
       restricted: true,
     };
